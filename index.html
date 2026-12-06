@@ -46,7 +46,8 @@ textarea{min-height:180px;resize:vertical}
 .grp .nm{font-size:14px;font-weight:700}
 .grp .bub{padding:2px 0;font-family:var(--ff,inherit);font-size:var(--fs,16px);line-height:var(--lh,1.75)}
 .grp .col .bub.act{color:var(--sub);font-size:var(--fsa,13.5px)}
-.grp .pic{max-width:min(320px,100%)}
+.grp .pic{max-width:min(560px,100%);cursor:zoom-in}
+.pic:not([src]){min-height:120px;width:100%;background:var(--line);border-radius:10px}
 .c0{--hc:255,226,92}.c1{--hc:255,150,190}.c2{--hc:120,190,255}.c3{--hc:130,220,120}
 mark.hl{color:inherit;background:rgba(var(--hc),.55);border-radius:3px;padding:0 1px;cursor:pointer}
 mark.memo{border-bottom:2px dotted var(--ac)}
@@ -115,7 +116,7 @@ const SK="yk-sync-v1";
 const sync={base:null,dirty:false,at:0,tick:0};
 try{const r=JSON.parse(localStorage.getItem(SK)||"null");if(r&&typeof r==="object"){sync.base=r.base||null;sync.dirty=!!r.dirty;sync.at=r.at||0;}}catch(e){}
 const IMG_RE=/^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
-const okImg=v=>typeof v==="string"&&v.length<4000000&&IMG_RE.test(v);
+const okImg=v=>typeof v==="string"&&((v.length<4000000&&IMG_RE.test(v))||/^idb:[a-z0-9]{1,24}$/.test(v));
 const okId=v=>typeof v==="string"&&/^[a-z0-9]{1,40}$/i.test(v);
 const okFont=f=>typeof f==="string"&&(f==="system"||/^uf-[a-z0-9]{1,20}$/i.test(f)||/^[A-Za-z][A-Za-z ]{0,39}$/.test(f));
 const okHex=v=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v)?v:null;
@@ -451,13 +452,14 @@ function avatar(chat,w){
 }
 function bubble(chat,m){
   return h("div",{class:"bub"+(ACT.test(m.t||"")?" act":"")},
-    m.img?h("img",{class:"pic",src:m.img,alt:"",loading:"lazy",decoding:"async"}):null,m.t?txt(m):null);
+    m.img?picEl(m.img):null,m.t?txt(m):null);
 }
 function chatClick(e){
   if(String(getSelection()).length)return;
   const t=e.target;if(!t||!t.closest)return;
   const mk=t.closest("mark.hl");
   if(mk&&hlMap.has(mk)){const v=hlMap.get(mk);openHl(v.m,v.x);}
+  else{const pic=t.closest("img.pic");if(pic&&pic.src)openPic(pic.src);}
 }
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open("yk-fonts",1);r.onupgradeneeded=()=>r.result.createObjectStore("f");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
 async function fontPut(id,rec){
@@ -1029,12 +1031,15 @@ function viewEdit(id){
   const file=h("input",{type:"file",accept:"image/*","aria-label":"커서 위치에 이미지 넣기",onchange:async e=>{
     const f=e.target.files[0];if(!f)return;
     try{
-      const tok="n"+Math.random().toString(36).slice(2,8),url=await fitImg(f,720);
-      imgs[tok]=url;
+      const tok="n"+Math.random().toString(36).slice(2,8);
+      if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type))throw new Error("type");
+      if(f.size>40e6)throw new Error("size");
+      const rid=uid();await imgPut(rid,f);
+      imgs[tok]="idb:"+rid;
       const pos=ta.selectionStart,v=ta.value,before=v.slice(0,pos),after=v.slice(pos);
       ta.value=before+(before&&!before.endsWith("\n")?"\n":"")+"[이미지 "+tok+"]\n"+after;
-      info.className="note";info.textContent="이미지를 넣었어요. 이 줄은 바로 위 이름의 대사에 붙어요.";
-    }catch(err){info.className="note bad";info.textContent="이미지를 읽지 못했어요.";}
+      info.className="note";info.textContent="원본 그대로 넣었어요. 이 줄은 바로 위 이름의 대사에 붙어요.";
+    }catch(err){info.className="note bad";info.textContent=err&&err.message==="type"?"JPG, PNG, WebP, GIF 이미지만 넣을 수 있어요.":err&&err.message==="size"?"이미지가 너무 커요. 40MB 이하로 올려 주세요.":"이미지를 읽지 못했어요.";}
     e.target.value="";
   }});
   const go=()=>{
@@ -1068,6 +1073,108 @@ function barSync(){
   if(bg){const n=parseInt(bg.slice(1),16);light=(0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255))/255>=0.5;}
   else light=!(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);
   try{B.setBars(light);}catch(e){}
+}
+/* ---------- original-size images (kept outside the main data) ---------- */
+const imgDbP=()=>new Promise((res,rej)=>{const r=indexedDB.open("yk-img",1);r.onupgradeneeded=()=>r.result.createObjectStore("i");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+async function imgPut(id,blob){
+  const d=await imgDbP();
+  return new Promise((res,rej)=>{const t=d.transaction("i","readwrite");t.objectStore("i").put({b:blob,t:Date.now()},id);t.oncomplete=res;t.onerror=()=>rej(t.error);});
+}
+async function imgGet(id){
+  const d=await imgDbP();
+  return new Promise((res,rej)=>{const q=d.transaction("i").objectStore("i").get(id);q.onsuccess=()=>res(q.result?q.result.b:null);q.onerror=()=>rej(q.error);});
+}
+async function imgDel(id){
+  const d=await imgDbP();
+  return new Promise((res,rej)=>{const t=d.transaction("i","readwrite");t.objectStore("i").delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);});
+}
+async function imgKeys(){
+  const d=await imgDbP();
+  return new Promise((res,rej)=>{
+    const a=[],q=d.transaction("i").objectStore("i").openCursor();
+    q.onsuccess=()=>{const c=q.result;if(c){a.push([c.key,c.value&&c.value.t||0]);c.continue();}else res(a);};
+    q.onerror=()=>rej(q.error);
+  });
+}
+function blobToDataUrl(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b);});}
+function dataUrlToBlob(u){
+  const i=u.indexOf(","),mt=/^data:([^;,]+);base64$/.exec(u.slice(0,i));
+  if(i<0||!mt)throw new Error("bad");
+  const bin=atob(u.slice(i+1)),a=new Uint8Array(bin.length);
+  for(let k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);
+  return new Blob([a],{type:mt[1]});
+}
+const picRef=new WeakMap();
+const picIO=("IntersectionObserver" in window)?new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){picIO.unobserve(e.target);fillPic(e.target);}}),{rootMargin:"800px"}):null;
+async function fillPic(el){
+  try{
+    const b=await imgGet(picRef.get(el));
+    if(!b)throw new Error("none");
+    el.src=await blobToDataUrl(b);
+  }catch(e){el.replaceWith(h("span",{class:"note"},"(이 기기에 저장되지 않은 이미지예요)"));}
+}
+function picEl(ref){
+  const el=h("img",{class:"pic",alt:"",decoding:"async"});
+  if(ref.slice(0,4)==="idb:"){
+    picRef.set(el,ref.slice(4));
+    if(picIO)picIO.observe(el);else fillPic(el);
+  }else{
+    el.setAttribute("loading","lazy");
+    el.src=ref;
+  }
+  return el;
+}
+function openPic(src){
+  sheet("이미지 원본",close=>h("div",{},
+    h("div",{style:"overflow:auto;max-height:68vh;border:1px solid var(--line);border-radius:10px"},h("img",{src,alt:"",style:"display:block;max-width:none"})),
+    h("div",{class:"bar"},h("button",{class:"btn ghost",type:"button",onclick:close},"닫기"))));
+}
+async function exportJson(){
+  const d=JSON.parse(JSON.stringify(db));
+  for(const c of d.chats)for(const m of c.msgs){
+    if(typeof m.img==="string"&&m.img.slice(0,4)==="idb:"){
+      try{const b=await imgGet(m.img.slice(4));if(b)m.img=await blobToDataUrl(b);else delete m.img;}catch(e){delete m.img;}
+    }
+  }
+  return JSON.stringify(d);
+}
+async function ingest(d){
+  if(!d||!Array.isArray(d.chats))return d;
+  for(const c of d.chats){
+    if(!c||!Array.isArray(c.msgs))continue;
+    for(const m of c.msgs){
+      if(m&&typeof m.img==="string"&&m.img.slice(0,11)==="data:image/"&&m.img.length>300000){
+        try{const id=uid();await imgPut(id,dataUrlToBlob(m.img));m.img="idb:"+id;}catch(e){}
+      }
+    }
+  }
+  return d;
+}
+async function restoreText(text){
+  const d=JSON.parse(text);
+  await ingest(d);
+  const cd=cleanDb(d);
+  if(!cd)throw new Error("bad");
+  db=cd;ensure();applyTheme();
+  if(!save(true))throw new Error("save");
+}
+async function saveTextFile(name,text){
+  const blob=new Blob([text],{type:"application/json"});
+  const dl=window.claude&&window.claude.use?await window.claude.use("downloads"):null;
+  if(dl){try{await dl.save({filename:name,data:blob});return;}catch(e){if(e&&e.code==="declined")return;}}
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+async function gcImages(){
+  try{
+    if(document.querySelector(".ed"))return;
+    const used=new Set();
+    db.chats.forEach(c=>c.msgs.forEach(m=>{if(typeof m.img==="string"&&m.img.slice(0,4)==="idb:")used.add(m.img.slice(4));}));
+    db.cats.forEach(c=>{if(typeof c.img==="string"&&c.img.slice(0,4)==="idb:")used.add(c.img.slice(4));});
+    for(const [k,t] of await imgKeys())if(!used.has(k)&&Date.now()-t>3600000)await imgDel(k);
+  }catch(e){}
 }
 function openRename(title,cur,onSave){
   sheet(title,close=>{
@@ -1105,31 +1212,40 @@ function openChatPhotos(chat){
 }
 function openBackup(){
   sheet("데이터 백업 · 복원",close=>{
+    let json="",fileText="";
     const out=h("textarea",{readonly:"readonly","aria-label":"백업 데이터"});
-    out.value=JSON.stringify(db);
-    const msg=h("p",{class:"note"},"아래 내용을 통째로 복사해서 구글 문서나 메모에 보관해 두세요.");
-    const copy=h("button",{class:"btn",type:"button",onclick:async()=>{
-      try{await navigator.clipboard.writeText(out.value);msg.textContent="복사했어요.";}
+    const msg=h("p",{class:"note"},"백업 내용을 만드는 중이에요…");
+    const copy=h("button",{class:"btn",type:"button",disabled:"disabled",onclick:async()=>{
+      try{await navigator.clipboard.writeText(json);msg.textContent="복사했어요.";}
       catch(e){out.focus();out.select();msg.textContent="선택됐어요. 길게 눌러 복사해 주세요.";}
     }},"전체 복사");
+    const fileSave=h("button",{class:"btn ghost",type:"button",disabled:"disabled",onclick:async()=>{
+      try{await saveTextFile("켄야에-보관함-백업.json",json);msg.className="note";msg.textContent="백업 파일을 저장했어요.";}
+      catch(e){msg.className="note bad";msg.textContent="파일로 저장하지 못했어요.";}
+    }},"백업 파일 저장");
+    exportJson().then(t=>{
+      json=t;copy.disabled=false;fileSave.disabled=false;
+      if(t.length<2000000){out.value=t;msg.textContent="아래 내용을 통째로 복사하거나, 백업 파일로 저장해 두세요.";}
+      else{copy.style.display="none";out.style.display="none";msg.textContent="이미지가 커서 화면에는 표시하지 않아요. 백업 파일로 저장해 두세요. (원본 이미지도 함께 들어가요)";}
+    }).catch(()=>{msg.className="note bad";msg.textContent="백업 내용을 만들지 못했어요.";});
     const inp=h("textarea",{placeholder:"백업해 둔 내용을 여기에 붙여넣으세요"});
     const res=h("p",{class:"note"});
-    const sd=document.getElementById("seed");
-    const seedBtn=sd?dangerBtn("처음 내장된 데이터로 되돌리기",()=>{
-      try{
-        const cd=cleanDb(JSON.parse(sd.textContent));if(!cd)throw 0;
-        db=cd;ensure();applyTheme();save(true);close();location.hash="home";render();
-      }catch(e){res.className="note bad";res.textContent="내장된 데이터를 불러오지 못했어요.";}
-    },"한 번 더 누르면 덮어써요"):null;
-    const restore=dangerBtn("복원하기 (현재 데이터 덮어쓰기)",()=>{
-      try{
-        const d=JSON.parse(inp.value);
-        const cd=cleanDb(d);if(!cd)throw 0;
-        db=cd;ensure();applyTheme();save();close();location.hash="home";render();
-      }catch(e){res.className="note bad";res.textContent="올바른 백업 내용이 아니에요.";}
+    const pick=h("input",{type:"file",accept:".json,application/json","aria-label":"백업 파일 선택",onchange:async e=>{
+      const f=e.target.files[0];if(!f)return;
+      try{fileText=await f.text();res.className="note";res.textContent="파일을 불러왔어요 ("+f.name+"). 아래 복원하기를 눌러 주세요.";}
+      catch(err){res.className="note bad";res.textContent="파일을 읽지 못했어요.";}
+    }});
+    const restore=dangerBtn("복원하기 (현재 데이터 덮어쓰기)",async()=>{
+      try{await restoreText(fileText||inp.value);close();location.hash="home";render();}
+      catch(e){res.className="note bad";res.textContent="올바른 백업 내용이 아니에요.";}
     });
-    return h("div",{},h("label",{},"백업"),out,msg,h("div",{class:"bar"},copy),
-      h("label",{},"복원"),inp,res,h("div",{class:"bar"},restore,seedBtn,h("button",{class:"btn ghost",type:"button",onclick:close},"닫기")));
+    const sd=document.getElementById("seed");
+    const seedBtn=sd?dangerBtn("처음 내장된 데이터로 되돌리기",async()=>{
+      try{await restoreText(sd.textContent);close();location.hash="home";render();}
+      catch(e){res.className="note bad";res.textContent="내장된 데이터를 불러오지 못했어요.";}
+    },"한 번 더 누르면 덮어써요"):null;
+    return h("div",{},h("label",{},"백업"),out,msg,h("div",{class:"bar"},copy,fileSave),
+      h("label",{},"복원"),pick,inp,res,h("div",{class:"bar"},restore,seedBtn,h("button",{class:"btn ghost",type:"button",onclick:close},"닫기")));
   });
 }
 
@@ -1144,7 +1260,7 @@ function render(){
 applyTheme();
 if(seeded)flush();
 window.addEventListener("hashchange",render);
-loadCustomFonts();ensureBar();syncInit();
+loadCustomFonts();ensureBar();syncInit();setTimeout(gcImages,4000);
 render();
 </script>
 </body>
