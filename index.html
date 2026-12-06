@@ -155,13 +155,15 @@ function cleanDb(d){
 }
 let seeded=false;
 function load(){
+  let local=null;
   try{
     const r=localStorage.getItem(K);
-    if(r){const d=JSON.parse(r);const c=cleanDb(d);if(c)return c;}
+    if(r){const c=cleanDb(JSON.parse(r));if(c)local=c;}
   }catch(e){storageOk=false;}
+  if(local&&(local.cats.length||local.chats.length))return local;
   const sd=document.getElementById("seed");
   if(sd){try{const c=cleanDb(JSON.parse(sd.textContent));if(c){seeded=true;return c;}}catch(e){}}
-  return {cats:[],chats:[]};
+  return local||{cats:[],chats:[]};
 }
 let db=load();ensure();
 let st=0,lastJ="";
@@ -1112,6 +1114,13 @@ function openBackup(){
     }},"전체 복사");
     const inp=h("textarea",{placeholder:"백업해 둔 내용을 여기에 붙여넣으세요"});
     const res=h("p",{class:"note"});
+    const sd=document.getElementById("seed");
+    const seedBtn=sd?dangerBtn("처음 내장된 데이터로 되돌리기",()=>{
+      try{
+        const cd=cleanDb(JSON.parse(sd.textContent));if(!cd)throw 0;
+        db=cd;ensure();applyTheme();save(true);close();location.hash="home";render();
+      }catch(e){res.className="note bad";res.textContent="내장된 데이터를 불러오지 못했어요.";}
+    },"한 번 더 누르면 덮어써요"):null;
     const restore=dangerBtn("복원하기 (현재 데이터 덮어쓰기)",()=>{
       try{
         const d=JSON.parse(inp.value);
@@ -1120,7 +1129,7 @@ function openBackup(){
       }catch(e){res.className="note bad";res.textContent="올바른 백업 내용이 아니에요.";}
     });
     return h("div",{},h("label",{},"백업"),out,msg,h("div",{class:"bar"},copy),
-      h("label",{},"복원"),inp,res,h("div",{class:"bar"},restore,h("button",{class:"btn ghost",type:"button",onclick:close},"닫기")));
+      h("label",{},"복원"),inp,res,h("div",{class:"bar"},restore,seedBtn,h("button",{class:"btn ghost",type:"button",onclick:close},"닫기")));
   });
 }
 
